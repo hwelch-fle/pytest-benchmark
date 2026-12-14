@@ -3,14 +3,21 @@
   PYTEST_DONT_REWRITE
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import netrc
 import os
 import platform
+import pstats
 import re
 import subprocess
 import sys
+from collections.abc import Callable
+from collections.abc import Iterable
+from collections.abc import Iterator
+from collections.abc import Sequence
 from datetime import datetime
 from datetime import timezone
 from decimal import Decimal
@@ -19,8 +26,45 @@ from os.path import split
 from pathlib import Path
 from subprocess import CalledProcessError
 from subprocess import check_output
+from types import ModuleType
+from typing import Any
+from typing import Literal
+from typing import TypeVar
+from urllib.parse import ParseResult
 from urllib.parse import parse_qs
 from urllib.parse import urlparse
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import NotRequired
+    from typing import TypedDict
+
+    from .cli import TerminalReporter
+
+    class CommitInfo(TypedDict):
+        id: str
+        time: str | None
+        author_time: str | None
+        dirty: bool
+        project: str | None
+        branch: str
+        error: NotRequired[str]
+
+    class _pstats_result(TypedDict):
+        ncalls_recursion: str
+        ncalls: int
+        tottime: float
+        tottime_per: float
+        cumtime: float
+        cumtime_per: float
+        function_name: str
+
+    _T = TypeVar('_T')
+
+else:
+    CommitInfo = dict
+    _pstats_result = dict
+    _T = Any
 
 TIME_UNITS = {'': 'Seconds', 'm': 'Milliseconds (ms)', 'u': 'Microseconds (us)', 'n': 'Nanoseconds (ns)'}
 ALLOWED_COLUMNS = ['min', 'max', 'mean', 'stddev', 'median', 'iqr', 'ops', 'outliers', 'rounds', 'iterations']
@@ -28,39 +72,39 @@ DEFAULT_COLUMNS = ['min', 'max', 'mean', 'stddev', 'median', 'iqr', 'outliers', 
 
 
 class SecondsDecimal(Decimal):
-    def __float__(self):
+    def __float__(self) -> float:
         return float(super().__str__())
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f'{format_time(float(super().__str__()))}s'
 
     @property
-    def as_string(self):
+    def as_string(self) -> str:
         return super().__str__()
 
 
 class NameWrapper:
-    def __init__(self, target):
+    def __init__(self, target: object) -> None:
         self.target = target
 
-    def __str__(self):
+    def __str__(self) -> str:
         name = self.target.__module__ + '.' if hasattr(self.target, '__module__') else ''
-        name += self.target.__name__ if hasattr(self.target, '__name__') else repr(self.target)
+        name += getattr(self.target, '__name__', None) or repr(self.target)
         return name
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f'NameWrapper({self.target!r})'
 
 
-def get_tag(project_name=None):
+def get_tag(project_name: str | None = None) -> str:
     info = get_commit_info(project_name)
-    parts = [info['id'], get_current_time()]
+    parts = [str(info['id']), get_current_time()]
     if info['dirty']:
         parts.append('uncommitted-changes')
     return '_'.join(parts)
 
 
-def get_machine_id():
+def get_machine_id() -> str:
     return '{}-{}-{}-{}'.format(
         platform.system(),
         platform.python_implementation(),
@@ -70,12 +114,16 @@ def get_machine_id():
 
 
 class Fallback:
-    def __init__(self, fallback, exceptions):
+    def __init__(
+        self,
+        fallback: Callable[..., str],
+        exceptions: tuple[type[Exception], ...]
+    ) -> None:
         self.fallback = fallback
-        self.functions = []
+        self.functions: list[Callable[[Any], Any]] = []
         self.exceptions = exceptions
 
-    def __call__(self, *args, **kwargs):
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
         for func in self.functions:
             try:
                 value = func(*args, **kwargs)
@@ -87,29 +135,31 @@ class Fallback:
         else:
             return self.fallback(*args, **kwargs)
 
-    def register(self, other):
+    def register(self, other: Callable[..., Any]):
         self.functions.append(other)
         return self
 
 
 @partial(Fallback, exceptions=(IndexError, CalledProcessError, OSError))
-def get_project_name():
+def get_project_name() -> str:
     return Path.cwd().name
 
 
 @get_project_name.register
-def get_project_name_git():
+def get_project_name_git() -> str | None:
     is_git = check_output(['git', 'rev-parse', '--git-dir'], stderr=subprocess.STDOUT)
     if is_git:
         project_address = check_output(['git', 'config', '--local', 'remote.origin.url'])
-        if isinstance(project_address, bytes):
+        if isinstance(project_address, bytes):  # type: ignore
             project_address = project_address.decode()
+        assert isinstance(project_address, str), f'expected str, got {type(project_address)} for {project_address!r}'
         project_name = [i for i in re.split(r'[/:\s\\]|\.git', project_address) if i][-1]
         return project_name.strip()
+    return None
 
 
 @get_project_name.register
-def get_project_name_hg():
+def get_project_name_hg() -> str:
     with open(os.devnull, 'w') as devnull:
         project_address = check_output(['hg', 'path', 'default'], stderr=devnull)
     project_address = project_address.decode()
@@ -117,7 +167,7 @@ def get_project_name_hg():
     return project_name.strip()
 
 
-def in_any_parent(name, path=None):
+def in_any_parent(name: str, path: Path | None = None) -> bool:
     prev = None
     if not path:
         path = Path.cwd()
@@ -127,11 +177,11 @@ def in_any_parent(name, path=None):
     return path.joinpath(name).exists()
 
 
-def subprocess_output(cmd):
+def subprocess_output(cmd: str) -> str:
     return check_output(cmd.split(), stderr=subprocess.STDOUT, text=True).strip()
 
 
-def get_commit_info(project_name=None):
+def get_commit_info(project_name: str | None = None) -> CommitInfo:
     dirty = False
     commit = 'unversioned'
     commit_time = None
@@ -182,15 +232,15 @@ def get_current_time():
     return datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
 
 
-def first_or_value(obj, value):
+def first_or_value(obj: tuple[_T, ...], value: _T) -> _T:
     if obj:
         (value,) = obj
 
     return value
 
 
-def short_filename(path, machine_id=None):
-    parts = []
+def short_filename(path: Path, machine_id: str | None = None) -> str:
+    parts: list[str] = []
     try:
         last = len(path.parts) - 1
     except AttributeError:
@@ -206,10 +256,11 @@ def short_filename(path, machine_id=None):
     return '/'.join(parts)
 
 
-def load_timer(string):
+def load_timer(string: str) -> NameWrapper:
     if '.' not in string:
         raise argparse.ArgumentTypeError("Value for --benchmark-timer must be in dotted form. Eg: 'module.attr'.")
     mod, attr = string.rsplit('.', 1)
+    mod: str | ModuleType
     if mod == 'pep418':
         import time  # noqa: PLC0415
 
@@ -221,18 +272,22 @@ def load_timer(string):
 
 
 class RegressionCheck:
-    def __init__(self, field, threshold):
+    def __init__(self, field: str, threshold: int | float) -> None:
         self.field = field
         self.threshold = threshold
 
-    def fails(self, current, compared):
+    def compute(self, current: dict[str, Any], compared: dict[str, Any]) -> float:
+        raise NotImplementedError('RegressionCheck subclass must implement `compute` method')
+        return 0.0
+
+    def fails(self, current: dict[str, Any], compared: dict[str, Any]) -> str | None:
         val = self.compute(current, compared)
         if val > self.threshold:
             return f'Field {self.field!r} has failed {self.__class__.__name__}: {val:.9f} > {self.threshold:.9f}'
 
 
 class PercentageRegressionCheck(RegressionCheck):
-    def compute(self, current, compared):
+    def compute(self, current: dict[str, Any], compared: dict[str, Any]) -> float:
         val = compared[self.field]
         if not val:
             return float('inf')
@@ -240,16 +295,16 @@ class PercentageRegressionCheck(RegressionCheck):
 
 
 class DifferenceRegressionCheck(RegressionCheck):
-    def compute(self, current, compared):
+    def compute(self, current: dict[str, Any], compared: dict[str, Any]) -> float:
         return current[self.field] - compared[self.field]
 
 
 def parse_compare_fail(
-    string,
-    rex=re.compile(
+    string: str,
+    rex: re.Pattern[str] = re.compile(
         r'^(?P<field>min|max|mean|median|stddev|iqr):' r'((?P<percentage>[0-9]+)%|(?P<difference>[0-9]*\.?[0-9]+([eE][-+]?[' r'0-9]+)?))$'
     ),
-):
+) -> RegressionCheck:
     m = rex.match(string)
     if m:
         g = m.groupdict()
@@ -261,7 +316,7 @@ def parse_compare_fail(
     raise argparse.ArgumentTypeError(f'Could not parse value: {string!r}.')
 
 
-def parse_cprofile_loops(string):
+def parse_cprofile_loops(string: str) -> int | None:
     if string == 'auto':
         return None
     else:
@@ -274,7 +329,7 @@ def parse_cprofile_loops(string):
         return value
 
 
-def parse_warmup(string):
+def parse_warmup(string: str) -> bool:
     string = string.lower().strip()
     if string == 'auto':
         return platform.python_implementation() == 'PyPy'
@@ -286,7 +341,11 @@ def parse_warmup(string):
         raise argparse.ArgumentTypeError(f'Could not parse value: {string!r}.')
 
 
-def name_formatter_short(bench):
+# TODO: Add TypedDict impl in TYPE_CHECKING block if possible
+_BENCH_DICT = dict[str, Any]
+
+
+def name_formatter_short(bench: _BENCH_DICT) -> str:
     name = bench['name']
     if bench['source']:
         name = '{} ({:.4})'.format(name, split(bench['source'])[-1])
@@ -295,7 +354,7 @@ def name_formatter_short(bench):
     return name
 
 
-def name_formatter_normal(bench):
+def name_formatter_normal(bench: _BENCH_DICT) -> str:
     name = bench['name']
     if bench['source']:
         parts = bench['source'].split('/')
@@ -304,21 +363,23 @@ def name_formatter_normal(bench):
     return name
 
 
-def name_formatter_long(bench):
+def name_formatter_long(bench: _BENCH_DICT) -> str:
     if bench['source']:
         return '{fullname} ({source})'.format(**bench)
     else:
         return bench['fullname']
 
 
-def name_formatter_trial(bench):
+def name_formatter_trial(bench: _BENCH_DICT) -> str:
     if bench['source']:
         return '{:.4}'.format(split(bench['source'])[-1])
     else:
         return '????'
 
 
-NAME_FORMATTERS = {
+_FORMATTER = Callable[[_BENCH_DICT], str]
+
+NAME_FORMATTERS: dict[str, _FORMATTER] = {
     'short': name_formatter_short,
     'normal': name_formatter_normal,
     'long': name_formatter_long,
@@ -326,7 +387,7 @@ NAME_FORMATTERS = {
 }
 
 
-def parse_name_format(string):
+def parse_name_format(string: str) -> str:
     string = string.lower().strip()
     if string in NAME_FORMATTERS:
         return string
@@ -334,11 +395,14 @@ def parse_name_format(string):
         raise argparse.ArgumentTypeError(f'Could not parse value: {string!r}.')
 
 
-def parse_timer(string):
+def parse_timer(string: str) -> str:
     return str(load_timer(string))
 
 
-def parse_sort(string):
+SortType = Literal['min', 'max', 'mean', 'stddev', 'name', 'fullname']
+
+
+def parse_sort(string: str) -> SortType:
     string = string.lower().strip()
     if string not in ('min', 'max', 'mean', 'stddev', 'name', 'fullname'):
         raise argparse.ArgumentTypeError(
@@ -349,7 +413,7 @@ def parse_sort(string):
     return string
 
 
-def parse_columns(string):
+def parse_columns(string: str) -> list[str]:
     columns = [str.strip(s) for s in string.lower().split(',')]
     invalid = set(columns) - set(ALLOWED_COLUMNS)
     if invalid:
@@ -360,7 +424,7 @@ def parse_columns(string):
     return columns
 
 
-def parse_rounds(string):
+def parse_rounds(string: str) -> int:
     try:
         value = int(string)
     except ValueError as exc:
@@ -371,14 +435,14 @@ def parse_rounds(string):
         return value
 
 
-def parse_seconds(string):
+def parse_seconds(string: str) -> str:
     try:
         return SecondsDecimal(string).as_string
     except Exception as exc:
         raise argparse.ArgumentTypeError(f'Invalid decimal value {string!r}: {exc!r}') from None
 
 
-def parse_save(string):
+def parse_save(string: str) -> str:
     if not string:
         raise argparse.ArgumentTypeError("Can't be empty.")
     illegal = ''.join(c for c in r'\/:*?<>|' if c in string)
@@ -387,7 +451,7 @@ def parse_save(string):
     return string
 
 
-def _parse_hosts(storage_url, netrc_file):
+def _parse_hosts(storage_url: ParseResult, netrc_file: Path | str) -> list[str]:
     # load creds from netrc file
     path = Path(netrc_file).expanduser()
     creds = None
@@ -395,7 +459,7 @@ def _parse_hosts(storage_url, netrc_file):
         creds = netrc.netrc(path)
 
     # add creds to urls
-    urls = []
+    urls: list[str] = []
     for netloc in storage_url.netloc.split(','):
         auth = ''
         if creds and '@' not in netloc:
@@ -409,7 +473,12 @@ def _parse_hosts(storage_url, netrc_file):
     return urls
 
 
-def parse_elasticsearch_storage(string, default_index='benchmark', default_doctype='benchmark', netrc_file=''):
+def parse_elasticsearch_storage(
+    string: str,
+    default_index: str = 'benchmark',
+    default_doctype: str = 'benchmark',
+    netrc_file: str = '',
+) -> tuple[list[str], str, str, str | Fallback]:
     storage_url = urlparse(string)
     hosts = _parse_hosts(storage_url, netrc_file)
     index = default_index
@@ -427,7 +496,8 @@ def parse_elasticsearch_storage(string, default_index='benchmark', default_docty
     return hosts, index, doctype, project_name
 
 
-def load_storage(storage, **kwargs):
+# Allow type checker to infer lazy imported types
+def load_storage(storage: str, **kwargs: Any):
     if '://' not in storage:
         storage = 'file://' + storage
     netrc_file = kwargs.pop('netrc')  # only used by elasticsearch storage
@@ -445,7 +515,10 @@ def load_storage(storage, **kwargs):
         raise argparse.ArgumentTypeError('Storage must be in form of file://path or elasticsearch+http[s]://host1,host2/index/doctype')
 
 
-def time_unit(value):
+TimeUnit = Literal['n', 'u', 'm', '']
+
+
+def time_unit(value: int | float) -> tuple[TimeUnit, float]:
     if value < 1e-6:
         return 'n', 1e9
     elif value < 1e-3:
@@ -456,7 +529,10 @@ def time_unit(value):
         return '', 1.0
 
 
-def operations_unit(value):
+OpUnit = Literal['M', 'K', '']
+
+
+def operations_unit(value: int | float) -> tuple[OpUnit, float]:
     if value > 1e6:
         return 'M', 1e-6
     if value > 1e3:
@@ -464,34 +540,28 @@ def operations_unit(value):
     return '', 1.0
 
 
-def format_time(value):
+def format_time(value: int | float) -> str:
     unit, adjustment = time_unit(value)
     return f'{value * adjustment:.2f}{unit:s}'
 
 
 class cached_property:
-    def __init__(self, func):
+    def __init__(self, func: Callable[..., Any]) -> None:
         self.__doc__ = func.__doc__
         self.func = func
 
-    def __get__(self, obj, cls):
+    def __get__(self, obj: object, cls: type):
         if obj is None:
             return self
         value = obj.__dict__[self.func.__name__] = self.func(obj)
         return value
 
 
-def funcname(f):
-    try:
-        if isinstance(f, partial):
-            return f.func.__name__
-        else:
-            return f.__name__
-    except AttributeError:
-        return str(f)
+def funcname(f: Callable[..., Any] | partial[Any]) -> str:
+    return getattr(getattr(f, 'func', f), '__name__', str(f))
 
 
-def clonefunc(f):
+def clonefunc(f: Callable[..., _T]) -> Callable[..., _T]:
     """
     This used to be a slightly improved version of clonefunc from https://github.com/antocuni/pypytools/blob/master/pypytools/util.py
 
@@ -504,19 +574,24 @@ def clonefunc(f):
 
 
 class SafeJSONEncoder(json.JSONEncoder):
-    def default(self, o):
+    def default(self, o: object) -> str:
         return f'UNSERIALIZABLE[{o!r}]'
 
 
-def consistent_dumps(value):
+def consistent_dumps(value: Any) -> str:
     return json.dumps(value, sort_keys=True)
 
 
-def safe_dumps(obj, **kwargs):
+def safe_dumps(obj: object, **kwargs: Any) -> str:
     return json.dumps(obj, cls=SafeJSONEncoder, **kwargs)
 
 
-def report_progress(iterable, terminal_reporter, format_string, **kwargs):
+def report_progress(
+    iterable: Sequence[_T],
+    terminal_reporter: TerminalReporter,
+    format_string: str,
+    **kwargs: Any,
+) -> Iterable[tuple[str, _T]]:
     total = len(iterable)
 
     def progress_reporting_wrapper():
@@ -528,30 +603,41 @@ def report_progress(iterable, terminal_reporter, format_string, **kwargs):
     return progress_reporting_wrapper()
 
 
-def report_noprogress(iterable, *args, **kwargs):
+def report_noprogress(
+    iterable: Iterable[Any],
+    *args: Any,
+    **kwargs: Any,
+) -> Iterable[tuple[str, Any]]:
     for item in iterable:
         yield '', item
 
 
-def report_online_progress(progress_reporter, tr, line):
+def report_online_progress(
+    progress_reporter: Callable[..., Iterator[_T]],
+    tr: TerminalReporter,
+    line: str,
+) -> _T | None:
     next(progress_reporter([line], tr, '{value}'))
 
 
-def slugify(name):
+def slugify(name: str) -> str:
     for c in r'\/:*?<>| ':
         name = name.replace(c, '_').replace('__', '_')
     return name
 
 
-def get_cprofile_functions(stats):
+def get_cprofile_functions(stats: pstats.Stats) -> list[_pstats_result]:
     """
     Convert pstats structure to list of sorted dicts about each function.
     """
-    result = []
+    result: list[_pstats_result] = []
     # this assumes that you run py.test from project root dir
     project_dir_parent = str(Path.cwd().parent)
 
-    for function_info, run_info in stats.stats.items():
+    # Extract stats for typing purposes since pstats is not typed
+    stat_dict: dict[str, Any] = getattr(stats, 'stats', {})
+
+    for function_info, run_info in stat_dict.items():
         file_path = function_info[0]
         if file_path.startswith(project_dir_parent):
             file_path = file_path[len(project_dir_parent) :].lstrip('/')
