@@ -5,6 +5,7 @@
 
 import argparse
 from functools import partial
+from typing import Any
 
 from _pytest import pathlib
 from _pytest._io import TerminalWriter
@@ -225,15 +226,15 @@ class TerminalReporter:
     def ensure_newline(self):
         pass
 
-    def write(self, content, **markup):
+    def write(self, content: str, **markup: Any):
         self._tw.write(content, **markup)
 
-    def write_line(self, line, **markup):
+    def write_line(self, line: str | bytes, **markup: Any):
         if not isinstance(line, str):
             line = line.decode(errors='replace')
         self._tw.line(line, **markup)
 
-    def rewrite(self, line, **markup):
+    def rewrite(self, line: str | bytes, **markup: Any) -> None:
         line = str(line)
         self._tw.write('\r' + line, **markup)
 
@@ -243,5 +244,5 @@ class TerminalReporter:
     def section(self, title, sep='=', **kw):
         self._tw.sep(sep, title, **kw)
 
-    def line(self, msg, **kw):
+    def line(self, msg: str, **kw: Any):
         self._tw.line(msg, **kw)
