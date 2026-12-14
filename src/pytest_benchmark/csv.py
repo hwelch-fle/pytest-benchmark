@@ -4,17 +4,27 @@
 """
 
 import csv
+import logging
 import operator
 from pathlib import Path
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from .table import ComputedBench
+else:
+    ComputedBench = dict
+    Iterable = type('_it', (object,), {'__getitem__', lambda: None})
+
 
 class CSVResults:
-    def __init__(self, columns, sort, logger):
+    def __init__(self, columns: list[str], sort: str, logger: logging.Logger):
         self.columns = columns
         self.sort = sort
         self.logger = logger
 
-    def render(self, output_file, groups):
+    def render(self, output_file: Path | str, groups: Iterable[tuple[str, Iterable[ComputedBench]]]):
         output_file = Path(output_file)
         output_file.parent.mkdir(exist_ok=True, parents=True)
 
@@ -22,8 +32,8 @@ class CSVResults:
             output_file = output_file.with_suffix('.csv')
         with output_file.open('w') as stream:
             writer = csv.writer(stream)
-            params = sorted(
-                {param for group, benchmarks in groups for benchmark in benchmarks for param in benchmark.get('params', {}) or ()}
+            params: list[str] = sorted(
+                {param for _group, benchmarks in groups for benchmark in benchmarks for param in benchmark.get('params', {}) or ()}
             )
             writer.writerow(
                 [
@@ -44,4 +54,4 @@ class CSVResults:
                     row.extend(bench_params.get(param, '') for param in params)
                     row.extend(bench.get(prop, '???') for prop in self.columns)
                     writer.writerow(row)
-        self.logger.info(f'Generated csv: {output_file}', bold=True)
+        self.logger.info(f'Generated csv: {output_file}', bold=True)  # type: ignore
