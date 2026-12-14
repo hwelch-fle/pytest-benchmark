@@ -3,26 +3,35 @@
   PYTEST_DONT_REWRITE
 """
 
+from __future__ import annotations
+
+from collections.abc import Callable
 from time import time as timeout_timer
 
 try:
     from __pypy__.time import CLOCK_MONOTONIC  # type: ignore
     from __pypy__.time import clock_gettime  # type: ignore
 
-    def monotonic():
-        return clock_gettime(CLOCK_MONOTONIC)
+    def monotonic() -> float:
+        return clock_gettime(CLOCK_MONOTONIC)  # type: ignore
+
+    default_timer = monotonic
 
 except ImportError:
     from timeit import default_timer
-else:
-    default_timer = monotonic
+
+    default_timer = default_timer
 
 
-def compute_timer_precision(timer):
+def compute_timer_precision(timer: Callable[[], float]):
     precision = None
     points = 0
     timeout = timeout_timer() + 1.0
     previous = timer()
+
+    # Initialize t2 to prevent unbound access type warning
+    t2 = 0.0
+
     # Stop as soon as we have enough data points or the timeout expires.
     while timeout_timer() < timeout and points < 100:
         for _ in range(10):
