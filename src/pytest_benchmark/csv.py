@@ -3,6 +3,8 @@
   PYTEST_DONT_REWRITE
 """
 
+from __future__ import annotations
+
 import csv
 import logging
 import operator
@@ -15,7 +17,6 @@ if TYPE_CHECKING:
     from .table import ComputedBench
 else:
     ComputedBench = dict
-    Iterable = type('_it', (object,), {'__getitem__', lambda: None})
 
 
 class CSVResults:
