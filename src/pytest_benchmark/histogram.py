@@ -9,6 +9,12 @@ from pathlib import Path
 from .utils import TIME_UNITS
 from .utils import slugify
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from .table import ComputedBench
+else:
+    ComputedBench = dict
+
 try:
     from pygal.graph.box import Box
     from pygal.style import DefaultStyle
@@ -96,7 +102,7 @@ def make_plot(benchmarks, title, adjustment):
     return plot
 
 
-def make_histogram(output_prefix, name, benchmarks, unit, adjustment):
+def make_histogram(output_prefix: str, name: str, benchmarks: Iterable[ComputedBench], unit: str, adjustment: float) -> Path:
     if name:
         path = f'{output_prefix}-{slugify(name)}.svg'
         title = f'Speed in {TIME_UNITS[unit]} of {name}'
