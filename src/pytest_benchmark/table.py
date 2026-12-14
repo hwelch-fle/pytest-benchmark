@@ -3,11 +3,57 @@
   PYTEST_DONT_REWRITE
 """
 
+from __future__ import annotations
+
+import logging
 import operator
+from collections.abc import Callable
+from collections.abc import Iterable
 from math import isinf
+from typing import Any
 
 from .utils import report_online_progress
 from .utils import report_progress
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import NotRequired
+    from typing import TypedDict
+
+    from .cli import TerminalReporter
+
+    class _BenchTemplate(TypedDict):
+        min: float
+        max: float
+        mean: float
+        median: float
+        iqr: float
+        stddev: float
+        ops: float
+
+    class ComputedBench(_BenchTemplate, extra_items=Any):
+        fullname: NotRequired[str]
+        rounds: int
+        iterations: int
+        outliers: list[Any]
+
+    class _Labels(TypedDict):
+        name: str
+        min: str
+        max: str
+        mean: str
+        median: str
+        iqr: str
+        stddev: str
+        ops: str
+        rounds: str
+        iterations: str
+        outliers: str
+else:
+    _BenchTemplate = dict
+    ComputedBench = dict
+    _Labels = dict
+    TerminalReporter = object
 
 NUMBER_FMT = '{0:,.4f}'
 ALIGNED_NUMBER_FMT = '{0:>{1},.4f}{2:<{3}}'
@@ -15,9 +61,11 @@ STAT_PROPS = ('min', 'max', 'mean', 'median', 'iqr', 'stddev', 'ops')
 DELTA = '\N{GREEK CAPITAL LETTER DELTA}'
 
 
-def compute_best_worst(benchmarks, progress_reporter, tr, line):
-    worst = {}
-    best = {}
+def compute_best_worst(
+    benchmarks: Iterable[_BenchTemplate], progress_reporter: Callable[..., Any], tr: TerminalReporter, line: str
+) -> tuple[ComputedBench, ComputedBench]:
+    worst: ComputedBench = {}  # type: ignore
+    best: ComputedBench = {}  # type: ignore
     for line1, prop in progress_reporter(STAT_PROPS, tr, '{line}: {value}', line=line):
         # For 'ops', higher is better; for time-based metrics, lower is better
         best_fn, worst_fn = (max, min) if prop == 'ops' else (min, max)
@@ -29,7 +77,15 @@ def compute_best_worst(benchmarks, progress_reporter, tr, line):
 
 
 class TableResults:
-    def __init__(self, columns, sort, histogram, name_format, logger, scale_unit):
+    def __init__(
+        self,
+        columns: list[str],
+        sort: str,
+        histogram: str | None,
+        name_format: Callable[..., str],
+        logger: logging.Logger,
+        scale_unit: Callable[..., tuple[str, float]],
+    ) -> None:
         self.columns = columns
         self.sort = sort
         self.histogram = histogram
@@ -37,10 +93,12 @@ class TableResults:
         self.logger = logger
         self.scale_unit = scale_unit
 
-    def compute_scale(self, benchmarks, best, worst):
+    def compute_scale(
+        self, benchmarks: Iterable[_BenchTemplate], best: _BenchTemplate, worst: _BenchTemplate
+    ) -> tuple[str, float, float, _Labels]:
         unit, adjustment = self.scale_unit(unit='seconds', benchmarks=benchmarks, best=best, worst=worst, sort=self.sort)
         ops_unit, ops_adjustment = self.scale_unit(unit='operations', benchmarks=benchmarks, best=best, worst=worst, sort=self.sort)
-        labels = {
+        labels: _Labels = {
             'name': f'Name (time in {unit}s)',
             'min': 'Min',
             'max': 'Max',
@@ -55,7 +113,7 @@ class TableResults:
         }
         return unit, adjustment, ops_adjustment, labels
 
-    def display(self, tr, groups, progress_reporter=report_progress):
+    def display(self, tr: TerminalReporter, groups: list[str], progress_reporter: Callable[..., Any] = report_progress):
         tr.write_line('')
         report_online_progress(progress_reporter, tr, 'Computing stats ...')
         for line, (group, benchmarks) in progress_reporter(groups, tr, 'Computing stats ... group {pos}/{total}'):
@@ -137,7 +195,7 @@ class TableResults:
 
                 output_file = make_histogram(self.histogram, group, benchmarks, unit, adjustment)
 
-                self.logger.info(f'Generated histogram: {output_file}', bold=True)
+                self.logger.info(f'Generated histogram: {output_file}', bold=True)  # type: ignore
 
         tr.write_line('Legend:')
         tr.write_line('  Outliers: 1 Standard Deviation from Mean; 1.5 IQR (InterQuartile Range) from 1st Quartile and 3rd Quartile.')
@@ -145,7 +203,7 @@ class TableResults:
 
 
 class CompareBetweenResults(TableResults):
-    def display(self, tr, groups, progress_reporter=report_progress):
+    def display(self, tr: TerminalReporter, groups: Iterable[object], progress_reporter: Callable[..., Any] = report_progress):
         tr.write_line('')
 
         for line, (group, benchmarks) in progress_reporter(groups, tr, 'Computing stats ... group {pos}/{total}'):
@@ -155,10 +213,12 @@ class CompareBetweenResults(TableResults):
         tr.write_line('  Cyan: reference source for comparison. Green: improvement, Red: regression.')
         tr.write_line(f'  {DELTA}: percentage change from reference source.')
 
-    def _display_single_between(self, line, group, benchmarks, *, tr, progress_reporter):
+    def _display_single_between(
+        self, line: str, group: object, benchmarks: Iterable[ComputedBench], *, tr: TerminalReporter, progress_reporter: Callable[..., Any]
+    ):
         # Collect sources in order of first appearance and build fullname -> {source: bench} mapping
         sources = list(dict.fromkeys(bench.get('source', '') for bench in benchmarks))
-        bench_map = {}
+        bench_map: dict[str, Any] = {}
         for bench in benchmarks:
             bench_map.setdefault(bench['fullname'], {})[bench.get('source', '')] = bench
 
@@ -181,16 +241,16 @@ class CompareBetweenResults(TableResults):
         )
 
         # Format benchmark display names without source suffix
-        display_names = {}
+        display_names: dict[str, str] = {}
         for fullname in sorted_names:
             any_bench = next(iter(bench_map[fullname].values()))
             display_names[fullname] = self.name_format({**any_bench, 'source': ''})
 
         name_width = 3 + max(len(labels['name']), *(len(n) for n in display_names.values()))
 
-        columns = []  # Each entry: (source_idx, metric, label, width, is_change)
+        columns: list[tuple[int, str, str, int, bool]] = []  # Each entry: (source_idx, metric, label, width, is_change)
 
-        def _val_col_width(metric, src, label):
+        def _val_col_width(metric: str, src: str, label: str):
             """
             Helper to compute value column width for a given metric and source
             """
@@ -203,14 +263,14 @@ class CompareBetweenResults(TableResults):
             return w + 2
 
         # Format source labels using name_format
-        source_labels = [self.name_format({'name': '', 'fullname': '', 'source': src}).strip(' ()') for src in sources]
+        source_labels: list[str] = [self.name_format({'name': '', 'fullname': '', 'source': src}).strip(' ()') for src in sources]
 
         # Per-metric grouping: ref value, then for each other source: value + delta
         for metric in metrics:
-            mlabel = labels[metric]
+            mlabel = str(labels.get(metric, '???'))
             # Reference column
             ref_label = f'{source_labels[0]} {mlabel}'
-            columns.append((0, metric, ref_label, _val_col_width(metric, sources[0], ref_label), False))
+            columns.append((0, metric, ref_label, _val_col_width(metric, first_source, ref_label), False))
             # Other sources with deltas
             for si in range(1, len(sources)):
                 val_label = f'{source_labels[si]} {mlabel}'
@@ -235,14 +295,14 @@ class CompareBetweenResults(TableResults):
 
         for fullname in sorted_names:
             tr.write(display_names[fullname].ljust(name_width))
-            row_values = {}
+            row_values: dict[tuple[int, str], Any] = {}
             for si, metric, _label, width, is_change in columns:
                 if not is_change:
                     bench = bench_map[fullname].get(sources[si])
                     if bench is None:
                         tr.write('N/A'.rjust(width))
                     else:
-                        row_values[(si, metric)] = bench[metric]
+                        row_values[si, metric] = bench[metric]
                         tr.write(NUMBER_FMT.format(bench[metric] * adjustments[metric]).rjust(width), cyan=(si == 0))
                 else:
                     base_val = row_values.get((0, metric))
@@ -261,7 +321,7 @@ class CompareBetweenResults(TableResults):
         tr.write_line('')
 
 
-def compute_baseline_scale(baseline, value, width):
+def compute_baseline_scale(baseline: float, value: float, width: int):
     if not width:
         return ''
     if value == baseline:
