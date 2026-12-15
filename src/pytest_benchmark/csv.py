@@ -34,7 +34,11 @@ class CSVResults:
         with output_file.open('w') as stream:
             writer = csv.writer(stream)
             params: list[str] = sorted(
-                {param for _group, benchmarks in groups for benchmark in benchmarks for param in benchmark.get('params', {}) or ()}
+                {
+                    param for _group, benchmarks in groups
+                    for benchmark in benchmarks
+                    for param in benchmark.get('params', {}) or ()
+                }
             )
             writer.writerow(['name', *(f'param:{p}' for p in params), *self.columns])
 
