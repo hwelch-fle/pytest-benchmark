@@ -114,11 +114,7 @@ def get_machine_id() -> str:
 
 
 class Fallback:
-    def __init__(
-        self,
-        fallback: Callable[..., str],
-        exceptions: tuple[type[Exception], ...]
-    ) -> None:
+    def __init__(self, fallback: Callable[..., str], exceptions: tuple[type[Exception], ...]) -> None:
         self.fallback = fallback
         self.functions: list[Callable[[Any], Any]] = []
         self.exceptions = exceptions

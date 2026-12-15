@@ -36,13 +36,7 @@ class CSVResults:
             params: list[str] = sorted(
                 {param for _group, benchmarks in groups for benchmark in benchmarks for param in benchmark.get('params', {}) or ()}
             )
-            writer.writerow(
-                [
-                    'name',
-                ]
-                + [f'param:{p}' for p in params]
-                + self.columns
-            )
+            writer.writerow(['name', *(f'param:{p}' for p in params), *self.columns])
 
             for _, benchmarks in groups:
                 benchmarks = sorted(benchmarks, key=operator.itemgetter(self.sort))
