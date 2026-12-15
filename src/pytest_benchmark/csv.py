@@ -12,8 +12,6 @@ from pathlib import Path
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from collections.abc import Iterable
-
     from .table import ComputedBench
 else:
     ComputedBench = dict
@@ -25,7 +23,7 @@ class CSVResults:
         self.sort = sort
         self.logger = logger
 
-    def render(self, output_file: Path | str, groups: Iterable[tuple[str, Iterable[ComputedBench]]]):
+    def render(self, output_file: Path | str, groups: list[tuple[str, list[ComputedBench]]]):
         output_file = Path(output_file)
         output_file.parent.mkdir(exist_ok=True, parents=True)
 
@@ -34,11 +32,7 @@ class CSVResults:
         with output_file.open('w') as stream:
             writer = csv.writer(stream)
             params: list[str] = sorted(
-                {
-                    param for _group, benchmarks in groups
-                    for benchmark in benchmarks
-                    for param in benchmark.get('params', {}) or ()
-                }
+                {param for _group, benchmarks in groups for benchmark in benchmarks for param in benchmark.get('params', {}) or ()}
             )
             writer.writerow(['name', *(f'param:{p}' for p in params), *self.columns])
 

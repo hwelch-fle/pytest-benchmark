@@ -64,8 +64,8 @@ DELTA = '\N{GREEK CAPITAL LETTER DELTA}'
 def compute_best_worst(
     benchmarks: Iterable[_BenchTemplate], progress_reporter: Callable[..., Any], tr: TerminalReporter, line: str
 ) -> tuple[ComputedBench, ComputedBench]:
-    worst: ComputedBench = {}  # type: ignore
-    best: ComputedBench = {}  # type: ignore
+    worst: ComputedBench | dict[str, Any] = {}
+    best: ComputedBench | dict[str, Any] = {}
     for line1, prop in progress_reporter(STAT_PROPS, tr, '{line}: {value}', line=line):
         # For 'ops', higher is better; for time-based metrics, lower is better
         best_fn, worst_fn = (max, min) if prop == 'ops' else (min, max)
@@ -73,7 +73,7 @@ def compute_best_worst(
         best[prop] = best_fn(bench[prop] for _, bench in values)
         values = progress_reporter(benchmarks, tr, '{line} ({pos}/{total})', line=line1)
         worst[prop] = worst_fn(bench[prop] for _, bench in values)
-    return best, worst
+    return best, worst  # type: ignore
 
 
 class TableResults:

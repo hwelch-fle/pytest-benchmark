@@ -145,10 +145,7 @@ def get_project_name() -> str:
 def get_project_name_git() -> str | None:
     is_git = check_output(['git', 'rev-parse', '--git-dir'], stderr=subprocess.STDOUT)
     if is_git:
-        project_address = check_output(['git', 'config', '--local', 'remote.origin.url'])
-        if isinstance(project_address, bytes):  # type: ignore
-            project_address = project_address.decode()
-        assert isinstance(project_address, str), f'expected str, got {type(project_address)} for {project_address!r}'
+        project_address = check_output(['git', 'config', '--local', 'remote.origin.url']).decode()
         project_name = [i for i in re.split(r'[/:\s\\]|\.git', project_address) if i][-1]
         return project_name.strip()
     return None
@@ -157,16 +154,14 @@ def get_project_name_git() -> str | None:
 @get_project_name.register
 def get_project_name_hg() -> str:
     with open(os.devnull, 'w') as devnull:
-        project_address = check_output(['hg', 'path', 'default'], stderr=devnull)
-    project_address = project_address.decode()
+        project_address = check_output(['hg', 'path', 'default'], stderr=devnull).decode()
     project_name = project_address.split('/')[-1]
     return project_name.strip()
 
 
 def in_any_parent(name: str, path: Path | None = None) -> bool:
     prev = None
-    if not path:
-        path = Path.cwd()
+    path = path or Path.cwd()
     while path and prev != path and not path.joinpath(name).exists():
         prev = path
         path = path.parent
@@ -256,15 +251,12 @@ def load_timer(string: str) -> NameWrapper:
     if '.' not in string:
         raise argparse.ArgumentTypeError("Value for --benchmark-timer must be in dotted form. Eg: 'module.attr'.")
     mod, attr = string.rsplit('.', 1)
-    mod: str | ModuleType
     if mod == 'pep418':
         import time  # noqa: PLC0415
 
         return NameWrapper(getattr(time, attr))
     else:
-        __import__(mod)
-        mod = sys.modules[mod]
-        return NameWrapper(getattr(mod, attr))
+        return NameWrapper(getattr(__import__(mod), attr))
 
 
 class RegressionCheck:
