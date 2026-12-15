@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from math import isinf
 from typing import Any
 
+from .logger import Logger
 from .utils import report_online_progress
 from .utils import report_progress
 
@@ -126,8 +127,8 @@ class TableResults:
             solo = len(benchmarks) == 1
             best, worst = compute_best_worst(benchmarks, progress_reporter, tr, line)
             for line1, prop in progress_reporter(('outliers', 'rounds', 'iterations'), tr, '{line}: {value}', line=line):
-                worst[prop] = max(
-                    benchmark[prop] for _, benchmark in progress_reporter(benchmarks, tr, '{line} ({pos}/{total})', line=line1)
+                worst[str(prop)] = max(
+                    benchmark[str(prop)] for _, benchmark in progress_reporter(benchmarks, tr, '{line} ({pos}/{total})', line=line1)
                 )
 
             unit, adjustment, ops_adjustment, labels = self.compute_scale(benchmarks, best, worst)

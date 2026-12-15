@@ -6,18 +6,21 @@
 import os
 from collections.abc import Iterator
 from functools import partial
+from io import FileIO
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from .fixture import BenchmarkFixture
 from .fixture import statistics
 from .fixture import statistics_error
 from .logger import Logger
+from .stats import Metadata
 from .table import ComputedBench
 from .table import TableResults
 from .utils import DEFAULT_COLUMNS
 from .utils import NAME_FORMATTERS
+from .utils import RegressionCheck
 from .utils import SecondsDecimal
 from .utils import first_or_value
 from .utils import get_machine_id
@@ -28,13 +31,19 @@ from .utils import report_progress
 from .utils import safe_dumps
 from .utils import short_filename
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from .cli import TerminalReporter
+else:
+    TerminalReporter = object
+
 
 class PerformanceRegression(Exception):
     pass
 
 
 class BenchmarkSession:
-    compared_mapping: ComputedBench | dict[str, Any] | None = None
+    compared_mapping: ComputedBench | dict[str, Any] | None
     groups = None
 
     def __init__(self, config: pytest.Config):
@@ -45,8 +54,8 @@ class BenchmarkSession:
             level = Logger.VERBOSE
         self.logger = Logger(level, config=config)
         self.config = config
-        self.performance_regressions = []
-        self.benchmarks: list[BenchmarkFixture] = []
+        self.performance_regressions: list[tuple[str, str]] = []
+        self.benchmarks: list[Metadata] = []
         self.machine_id = get_machine_id()
         self.storage = load_storage(
             str(config.getoption('benchmark_storage')),
@@ -54,10 +63,10 @@ class BenchmarkSession:
             default_machine_id=self.machine_id,
             netrc=config.getoption('benchmark_netrc'),
         )
-        self.cprofile_sort_by = config.getoption('benchmark_cprofile')
-        self.cprofile_loops = config.getoption('benchmark_cprofile_loops')
-        self.cprofile_top = config.getoption('benchmark_cprofile_top')
-        self.cprofile_dump = first_or_value(config.getoption('benchmark_cprofile_dump') or (), False)
+        self.cprofile_sort_by: str | None = config.getoption('benchmark_cprofile')
+        self.cprofile_loops: int | None = config.getoption('benchmark_cprofile_loops')
+        self.cprofile_top: int | None = config.getoption('benchmark_cprofile_top')
+        self.cprofile_dump: str | None = first_or_value(config.getoption('benchmark_cprofile_dump') or (), False)
         self.options: dict[str, Any] = {
             'min_time': SecondsDecimal(str(config.getoption('benchmark_min_time'))),
             'min_rounds': config.getoption('benchmark_min_rounds'),
@@ -71,8 +80,8 @@ class BenchmarkSession:
             'cprofile_loops': self.cprofile_loops,
             'cprofile_dump': self.cprofile_dump,
         }
-        self.skip = config.getoption('benchmark_skip')
-        self.disabled = config.getoption('benchmark_disable') and not config.getoption('benchmark_enable')
+        self.skip: bool | None = config.getoption('benchmark_skip')
+        self.disabled: bool | None = config.getoption('benchmark_disable') and not config.getoption('benchmark_enable')
 
         # Only the main process has the 'dist' field in the config.
         xdist_worker = os.environ.get('PYTEST_XDIST_WORKER')
@@ -92,9 +101,9 @@ class BenchmarkSession:
             )
             self.disabled = True
 
-        self.only = config.getoption('benchmark_only')
-        self.sort = config.getoption('benchmark_sort')
-        self.columns = config.getoption('benchmark_columns') or DEFAULT_COLUMNS
+        self.only: bool | None = config.getoption('benchmark_only')
+        self.sort: str | None = config.getoption('benchmark_sort')
+        self.columns: list[str] = config.getoption('benchmark_columns') or DEFAULT_COLUMNS
         if self.skip and self.only:
             self.skip = False
         if self.disabled and self.only:
@@ -102,13 +111,13 @@ class BenchmarkSession:
                 "Can't have both --benchmark-only and --benchmark-disable options. Note that --benchmark-disable is "
                 'automatically activated if xdist is on, or if `statistics` is not available.'
             )
-        self.group_by = config.getoption('benchmark_group_by')
+        self.group_by: list[str] | None = config.getoption('benchmark_group_by')
         self.save = config.getoption('benchmark_save')
         self.autosave = config.getoption('benchmark_autosave')
         self.save_data = config.getoption('benchmark_save_data')
-        self.json = config.getoption('benchmark_json')
+        self.json: FileIO | None = config.getoption('benchmark_json')
         self.compare = config.getoption('benchmark_compare')
-        self.compare_fail = config.getoption('benchmark_compare_fail')
+        self.compare_fail: list[RegressionCheck] | None = config.getoption('benchmark_compare_fail')
         self.name_format = NAME_FORMATTERS[str(config.getoption('benchmark_name'))]
         self.histogram = first_or_value(config.getoption('benchmark_histogram') or (), False)
 
@@ -117,14 +126,15 @@ class BenchmarkSession:
         self.config.hook.pytest_benchmark_update_machine_info(config=self.config, machine_info=obj)
         return obj
 
-    def prepare_benchmarks(self) -> Iterator[ComputedBench]:
+    def prepare_benchmarks(self) -> Iterator[ComputedBench | dict[str, Any]]:
         for bench in self.benchmarks:
             if bench:
                 compared = False
-                for path, compared_mapping in (self.compared_mapping or {}).items():
+                for path, compared_mapping in (self.compared_mapping or {}).items():  # type: ignore
+                    compared_mapping: dict[str, Any]
                     if bench.fullname in compared_mapping:
                         compared = compared_mapping[bench.fullname]
-                        source = short_filename(path, self.machine_id)
+                        source = short_filename(Path(path), self.machine_id)
                         flat_bench = bench.as_dict(include_data=False, stats=False, cprofile=(self.cprofile_sort_by, self.cprofile_top))
                         flat_bench.update(compared['stats'])
                         flat_bench['path'] = str(path)
@@ -140,10 +150,13 @@ class BenchmarkSession:
                 flat_bench['source'] = compared and 'NOW'
                 yield flat_bench
 
-    def save_json(self, output_json):
-        with self.json as fh:
-            fh.write(safe_dumps(output_json, ensure_ascii=True, indent=4).encode())
-        self.logger.info(f'Wrote benchmark data in: {self.json}', purple=True)
+    def save_json(self, output_json: object):
+        if self.json is not None:
+            with self.json as fh:
+                fh.write(safe_dumps(output_json, ensure_ascii=True, indent=4).encode())
+            self.logger.info(f'Wrote benchmark data in: {self.json}', purple=True)
+        else:
+            self.logger.error('No JSON file descriptor provided')
 
     def handle_saving(self):
         save = self.save or self.autosave
@@ -155,6 +168,9 @@ class BenchmarkSession:
             machine_info = self.get_machine_info()
             commit_info = self.config.hook.pytest_benchmark_generate_commit_info(config=self.config)
             self.config.hook.pytest_benchmark_update_commit_info(config=self.config, commit_info=commit_info)
+
+        else:
+            return
 
         if self.json:
             output_json = self.config.hook.pytest_benchmark_generate_json(
@@ -222,7 +238,7 @@ class BenchmarkSession:
                 config=self.config, benchmarks=prepared_benchmarks, group_by=self.group_by
             )
 
-    def display(self, tr):
+    def display(self, tr: TerminalReporter):
         if not self.groups:
             return
 

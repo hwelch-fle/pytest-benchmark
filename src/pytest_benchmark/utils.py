@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from typing import TypedDict
 
     from .cli import TerminalReporter
+    from .stats import Metadata
 
     class CommitInfo(TypedDict):
         id: str
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
         function_name: str
 
 else:
+    Metadata = dict
     CommitInfo = dict
     PstatsResult = dict
     _T = Any
@@ -262,11 +264,11 @@ class RegressionCheck:
         self.field = field
         self.threshold = threshold
 
-    def compute(self, current: dict[str, Any], compared: dict[str, Any]) -> float:
+    def compute(self, current: Metadata | dict[str, Any], compared: Metadata | dict[str, Any]) -> float:
         raise NotImplementedError('RegressionCheck subclass must implement `compute` method')
         return 0.0
 
-    def fails(self, current: dict[str, Any], compared: dict[str, Any]) -> str | None:
+    def fails(self, current: Metadata | dict[str, Any], compared: Metadata | dict[str, Any]) -> str | None:
         val = self.compute(current, compared)
         if val > self.threshold:
             return f'Field {self.field!r} has failed {self.__class__.__name__}: {val:.9f} > {self.threshold:.9f}'
@@ -274,7 +276,7 @@ class RegressionCheck:
 
 
 class PercentageRegressionCheck(RegressionCheck):
-    def compute(self, current: dict[str, Any], compared: dict[str, Any]) -> float:
+    def compute(self, current: Metadata | dict[str, Any], compared: Metadata | dict[str, Any]) -> float:
         val = compared[self.field]
         if not val:
             return float('inf')
@@ -282,7 +284,7 @@ class PercentageRegressionCheck(RegressionCheck):
 
 
 class DifferenceRegressionCheck(RegressionCheck):
-    def compute(self, current: dict[str, Any], compared: dict[str, Any]) -> float:
+    def compute(self, current: Metadata | dict[str, Any], compared: Metadata | dict[str, Any]) -> float:
         return current[self.field] - compared[self.field]
 
 

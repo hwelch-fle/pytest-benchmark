@@ -1,9 +1,12 @@
 import re
 import uuid
+from collections.abc import Iterator
 from datetime import date
 from datetime import datetime
 from decimal import Decimal
 from functools import partial
+from logging import Logger
+from typing import Any
 
 from ..stats import normalize_stats
 
@@ -15,7 +18,7 @@ except ImportError as exc:
 
 
 class BenchmarkJSONSerializer(JSONSerializer):
-    def default(self, data):
+    def default(self, data: object):
         if isinstance(data, (date, datetime)):
             return data.isoformat()
         elif isinstance(data, Decimal):
@@ -26,15 +29,17 @@ class BenchmarkJSONSerializer(JSONSerializer):
             return f'UNSERIALIZABLE[{data!r}]'
 
 
-def _mask_hosts(hosts):
-    m = re.compile('^([^:]+)://[^@]+@')
+def _mask_hosts(hosts: list[str]):
+    m = re.compile(r'^([^:]+)://[^@]+@')
     sub_fun = partial(m.sub, '\\1://***:***@')
     masked_hosts = list(map(sub_fun, hosts))
     return masked_hosts
 
 
 class ElasticsearchStorage:
-    def __init__(self, hosts, index, doctype, project_name, logger, default_machine_id=None):
+    def __init__(
+        self, hosts: list[str], index: int, doctype: str, project_name: str, logger: Logger, default_machine_id: str | None = None
+    ):
         self._es_hosts = hosts
         self._es_index = index
         self._es_doctype = doctype
@@ -42,7 +47,7 @@ class ElasticsearchStorage:
         self._project_name = project_name
         self.default_machine_id = default_machine_id
         self.logger = logger
-        self._cache = {}
+        self._cache: dict[str, Any] = {}
         self._create_index()
 
     def __str__(self):
@@ -52,15 +57,15 @@ class ElasticsearchStorage:
     def location(self):
         return str(self._es_hosts)
 
-    def query(self):
+    def query(self) -> list[int | str]:
         """
         Returns sorted records names (ids) that corresponds with project.
         """
-        body = {'size': 0, 'aggs': {'benchmark_ids': {'terms': {'field': 'benchmark_id'}}}}
-        result = self._es.search(index=self._es_index, doc_type=self._es_doctype, body=body)
-        return sorted([record['key'] for record in result['aggregations']['benchmark_ids']['buckets']])
+        body: dict[str, Any] = {'size': 0, 'aggs': {'benchmark_ids': {'terms': {'field': 'benchmark_id'}}}}
+        result = self._es.search(index=self._es_index, doc_type=self._es_doctype, body=body)  # type: ignore
+        return sorted(record['key'] for record in result['aggregations']['benchmark_ids']['buckets'])  # type: ignore
 
-    def load(self, id_prefix=None):
+    def load(self, id_prefix: str | None = None) -> Iterator[tuple[str, Any]]:
         """
         Yield key and content of records that corresponds with project name.
         """
@@ -73,8 +78,8 @@ class ElasticsearchStorage:
                 normalize_stats(bench['stats'])
             yield key, data
 
-    def _search(self, project, id_prefix=None):
-        body = {
+    def _search(self, project: str, id_prefix: str | None = None) -> dict[str, Any]:
+        body: dict[str, Any] = {
             'size': 1000,
             'sort': [{'datetime': {'order': 'desc'}}],
             'query': {'bool': {'filter': {'term': {'commit_info.project': project}}}},
@@ -82,24 +87,24 @@ class ElasticsearchStorage:
         if id_prefix:
             body['query']['bool']['must'] = {'prefix': {'_id': id_prefix}}
 
-        return self._es.search(index=self._es_index, doc_type=self._es_doctype, body=body)
+        return self._es.search(index=self._es_index, doc_type=self._es_doctype, body=body)  # type: ignore
 
     @staticmethod
-    def _benchmark_from_es_record(source_es_record):
-        result = {}
+    def _benchmark_from_es_record(source_es_record: dict[str, Any]):
+        result: dict[str, Any] = {}
         for benchmark_key in ('group', 'stats', 'options', 'param', 'name', 'params', 'fullname', 'benchmark_id'):
             result[benchmark_key] = source_es_record[benchmark_key]
         return result
 
     @staticmethod
-    def _run_info_from_es_record(source_es_record):
+    def _run_info_from_es_record(source_es_record: dict[str, Any]) -> dict[str, Any]:
         result = {}
         for run_key in ('machine_info', 'commit_info', 'datetime', 'version'):
             result[run_key] = source_es_record[run_key]
-        return result
+        return result  # type: ignore
 
-    def _group_by_commit_and_time(self, hits):
-        result = {}
+    def _group_by_commit_and_time(self, hits: list[dict[str, Any]]):
+        result: dict[str, Any] = {}
         for hit in hits:
             source_hit = hit['_source']
             key = '{}_{}'.format(source_hit['commit_info']['id'], source_hit['datetime'])
@@ -112,7 +117,7 @@ class ElasticsearchStorage:
                 result[key] = run_info
         return result
 
-    def load_benchmarks(self, *args):
+    def load_benchmarks(self, *args: str):
         """
         Yield benchmarks that corresponds with project. Put path and
         source (uncommon part of path) to benchmark dict.
@@ -125,7 +130,7 @@ class ElasticsearchStorage:
             bench['source'] = bench['benchmark_id']
             yield bench
 
-    def save(self, output_json, save):
+    def save(self, output_json: dict[str, Any], save: str):
         output_benchmarks = output_json.pop('benchmarks')
         for bench in output_benchmarks:
             # add top level info from output_json dict to each record
@@ -137,7 +142,7 @@ class ElasticsearchStorage:
             bench['benchmark_id'] = benchmark_id
             self._es.index(
                 index=self._es_index,
-                doc_type=self._es_doctype,
+                doc_type=self._es_doctype,  # type: ignore
                 body=bench,
                 id=doc_id,
             )
@@ -146,7 +151,7 @@ class ElasticsearchStorage:
         self.logger.info(f'Saved benchmark data to {masked_hosts} to index {self._es_index} as doctype {self._es_doctype}')
 
     def _create_index(self):
-        mapping = {
+        mapping: dict[str, Any] = {
             'mappings': {
                 'benchmark': {
                     'properties': {
@@ -213,4 +218,4 @@ class ElasticsearchStorage:
                 }
             }
         }
-        self._es.indices.create(index=self._es_index, ignore=400, body=mapping)
+        self._es.indices.create(index=self._es_index, ignore=400, body=mapping)  # type: ignore

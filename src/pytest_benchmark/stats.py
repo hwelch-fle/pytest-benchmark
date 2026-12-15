@@ -234,7 +234,9 @@ class Metadata:
     def has_error(self):
         return self.fixture.has_error
 
-    def as_dict(self, include_data: bool = True, flat: bool = False, stats: bool = True, cprofile: tuple[str, int] | None = None):
+    def as_dict(
+        self, include_data: bool = True, flat: bool = False, stats: bool = True, cprofile: tuple[str | None, int | None] | None = None
+    ):
         result: dict[str, Any] = {
             'group': self.group,
             'name': self.name,

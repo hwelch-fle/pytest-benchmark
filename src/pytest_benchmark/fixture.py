@@ -10,10 +10,11 @@ import sys
 import time
 import traceback
 import types
-import typing
 from collections.abc import Callable
 from math import ceil
 from pathlib import Path
+from typing import Any
+from typing import ClassVar
 
 import _pytest.nodes as nodes
 
@@ -24,7 +25,7 @@ from .utils import NameWrapper
 from .utils import format_time
 from .utils import slugify
 
-statistics: typing.Any
+statistics: Any
 statistics_error: str | None = None
 try:
     import statistics  # type: ignore
@@ -64,7 +65,7 @@ class PauseInstrumentation:
 
 
 class BenchmarkFixture:
-    _precisions: typing.ClassVar[dict[Callable[[], typing.Any], float]] = {}
+    _precisions: ClassVar[dict[Callable[[], Any], float]] = {}
 
     def __init__(
         self,
@@ -77,17 +78,17 @@ class BenchmarkFixture:
         warmup: bool,
         warmup_iterations: int,
         calibration_precision: float,
-        add_stats: Callable[..., typing.Any],
+        add_stats: Callable[..., Any],
         logger: Logger,
-        warner: Callable[..., typing.Any],
+        warner: Callable[..., Any],
         disabled: bool,
         cprofile: cProfile.Profile,
         cprofile_loops: int,
         cprofile_dump: bool,
-        group: tuple[typing.Any, ...] | None = None,
+        group: tuple[Any, ...] | None = None,
     ):
         self.name = node.name
-        self.fullname = getattr(node, '_nodeid', '????')
+        self.fullname = str(getattr(node, '_nodeid', None))
         self.disabled = disabled
         if spec := getattr(node, 'callspec', None):
             self.param = getattr(spec, 'id', None)
@@ -97,7 +98,7 @@ class BenchmarkFixture:
             self.params = None
         self.group = group
         self.has_error = False
-        self.extra_info: dict[str, typing.Any] = {}
+        self.extra_info: dict[str, Any] = {}
         self.skipped = False
 
         self._disable_gc = disable_gc
@@ -110,7 +111,7 @@ class BenchmarkFixture:
         self._warmup = warmup and warmup_iterations
         self._logger = logger
         self._warner = warner
-        self._cleanup_callbacks: list[Callable[[], typing.Any]] = []
+        self._cleanup_callbacks: list[Callable[[], Any]] = []
         self._mode = None
         self.cprofile = cprofile
         self.cprofile_loops: int | None = cprofile_loops
@@ -122,7 +123,7 @@ class BenchmarkFixture:
     def enabled(self):
         return not self.disabled
 
-    def _get_precision(self, timer: Callable[[], typing.Any]):
+    def _get_precision(self, timer: Callable[[], Any]):
         if timer in self._precisions:
             timer_precision = self._precisions[timer]
         else:
@@ -131,8 +132,8 @@ class BenchmarkFixture:
             self._logger.debug(f'Computing precision for {NameWrapper(timer)} ... {format_time(timer_precision)}s.', blue=True, bold=True)
         return timer_precision
 
-    def _make_runner(self, function_to_benchmark: Callable[..., typing.Any], args: tuple[typing.Any, ...], kwargs: dict[str, typing.Any]):
-        def runner(loops_range: range | None, timer: Callable[[], float] = self._timer) -> float | tuple[float, typing.Any]:
+    def _make_runner(self, function_to_benchmark: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]):
+        def runner(loops_range: range | None, timer: Callable[[], float] = self._timer) -> float | tuple[float, Any]:
             gc_enabled = gc.isenabled()
             if self._disable_gc:
                 gc.disable()
@@ -181,7 +182,7 @@ class BenchmarkFixture:
             stats.dump_stats(output_file)
             self._logger.info(f'Saved profile: {output_file}', bold=True)
 
-    def __call__(self, function_to_benchmark: Callable[..., typing.Any], *args: typing.Any, **kwargs: typing.Any) -> typing.Any:
+    def __call__(self, function_to_benchmark: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         if self._mode:
             self.has_error = True
             raise FixtureAlreadyUsed(f'Fixture can only be used once. Previously it was used in {self._mode} mode.')
@@ -194,11 +195,11 @@ class BenchmarkFixture:
 
     def pedantic(
         self,
-        target: Callable[..., typing.Any],
-        args: tuple[typing.Any, ...] = (),
-        kwargs: dict[str, typing.Any] | None = None,
-        setup: Callable[..., typing.Any] | None = None,
-        teardown: Callable[..., typing.Any] | None = None,
+        target: Callable[..., Any],
+        args: tuple[Any, ...] = (),
+        kwargs: dict[str, Any] | None = None,
+        setup: Callable[..., Any] | None = None,
+        teardown: Callable[..., Any] | None = None,
         rounds: int | object = 1,
         warmup_rounds: int | object = 0,
         iterations: int | object = 1,
@@ -222,7 +223,7 @@ class BenchmarkFixture:
             self.has_error = True
             raise
 
-    def _raw(self, function_to_benchmark: Callable[..., typing.Any], *args: typing.Any, **kwargs: typing.Any) -> typing.Any | None:
+    def _raw(self, function_to_benchmark: Callable[..., Any], *args: Any, **kwargs: Any) -> Any | None:
         loops_range = None
         function_result = None
 
@@ -271,15 +272,15 @@ class BenchmarkFixture:
 
     def _raw_pedantic(
         self,
-        target: Callable[..., typing.Any],
-        args: tuple[typing.Any, ...] = (),
-        kwargs: dict[str, typing.Any] | None = None,
-        setup: Callable[..., typing.Any] | None = None,
-        teardown: Callable[..., typing.Any] | None = None,
+        target: Callable[..., Any],
+        args: tuple[Any, ...] = (),
+        kwargs: dict[str, Any] | None = None,
+        setup: Callable[..., Any] | None = None,
+        teardown: Callable[..., Any] | None = None,
         rounds: int | object = 1,
         warmup_rounds: int | object = 0,
         iterations: int | object = 1,
-    ) -> typing.Any | None:
+    ) -> Any | None:
         if kwargs is None:
             kwargs = {}
 
@@ -297,9 +298,7 @@ class BenchmarkFixture:
         if iterations > 1 and setup:
             raise ValueError("Can't use more than 1 `iterations` with a `setup` function.")
 
-        def make_arguments(
-            args: tuple[typing.Any, ...] = args, kwargs: dict[str, typing.Any] = kwargs
-        ) -> tuple[tuple[typing.Any, ...], dict[str, typing.Any]]:
+        def make_arguments(args: tuple[Any, ...] = args, kwargs: dict[str, Any] = kwargs) -> tuple[tuple[Any, ...], dict[str, Any]]:
             if setup:
                 maybe_args = setup()
                 if maybe_args:
@@ -365,14 +364,14 @@ class BenchmarkFixture:
 
         return result
 
-    def weave(self, target: Callable[..., typing.Any], **kwargs: typing.Any):
+    def weave(self, target: Callable[..., Any], **kwargs: Any):
         try:
             import aspectlib  # type: ignore # noqa: PLC0415
         except ImportError as exc:
             raise ImportError(exc.args, 'Please install aspectlib or pytest-benchmark[aspect]') from exc
 
-        def aspect(function: Callable[..., typing.Any]):
-            def wrapper(*args: typing.Any, **kwargs: typing.Any):
+        def aspect(function: Callable[..., Any]):
+            def wrapper(*args: Any, **kwargs: Any):
                 return self(function, *args, **kwargs)
 
             return wrapper
@@ -388,7 +387,7 @@ class BenchmarkFixture:
         if not self._mode and not self.skipped:
             self._logger.warning('Benchmark fixture was not used at all in this test!', warner=self._warner, suspend=True)
 
-    def _calibrate_timer(self, runner: Callable[..., typing.Any]):
+    def _calibrate_timer(self, runner: Callable[..., Any]):
         timer_precision = self._get_precision(self._timer)
         min_time = max(self._min_time, timer_precision * self._calibration_precision)
         min_time_estimate = min_time * 5 / self._calibration_precision
