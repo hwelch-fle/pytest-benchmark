@@ -13,7 +13,6 @@ import platform
 import pstats
 import re
 import subprocess
-import sys
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
@@ -26,8 +25,8 @@ from os.path import split
 from pathlib import Path
 from subprocess import CalledProcessError
 from subprocess import check_output
-from types import ModuleType
 from typing import Any
+from typing import Generic
 from typing import Literal
 from typing import TypeVar
 from urllib.parse import ParseResult
@@ -50,7 +49,7 @@ if TYPE_CHECKING:
         branch: str
         error: NotRequired[str]
 
-    class _pstats_result(TypedDict):
+    class PstatsResult(TypedDict):
         ncalls_recursion: str
         ncalls: int
         tottime: float
@@ -59,16 +58,16 @@ if TYPE_CHECKING:
         cumtime_per: float
         function_name: str
 
-    _T = TypeVar('_T')
-
 else:
     CommitInfo = dict
-    _pstats_result = dict
+    PstatsResult = dict
     _T = Any
 
 TIME_UNITS = {'': 'Seconds', 'm': 'Milliseconds (ms)', 'u': 'Microseconds (us)', 'n': 'Nanoseconds (ns)'}
 ALLOWED_COLUMNS = ['min', 'max', 'mean', 'stddev', 'median', 'iqr', 'ops', 'outliers', 'rounds', 'iterations']
 DEFAULT_COLUMNS = ['min', 'max', 'mean', 'stddev', 'median', 'iqr', 'outliers', 'ops', 'rounds', 'iterations']
+
+_T = TypeVar('_T')
 
 
 class SecondsDecimal(Decimal):
@@ -181,8 +180,7 @@ def get_commit_info(project_name: str | None = None) -> CommitInfo:
     branch = '(unknown)'
     try:
         if in_any_parent('.git'):
-            desc = subprocess_output('git describe --dirty --always --long --abbrev=40')
-            desc = desc.split('-')
+            desc = subprocess_output('git describe --dirty --always --long --abbrev=40').split('-')
             if desc[-1].strip() == 'dirty':
                 dirty = True
                 desc.pop()
@@ -272,6 +270,7 @@ class RegressionCheck:
         val = self.compute(current, compared)
         if val > self.threshold:
             return f'Field {self.field!r} has failed {self.__class__.__name__}: {val:.9f} > {self.threshold:.9f}'
+        return None
 
 
 class PercentageRegressionCheck(RegressionCheck):
@@ -390,7 +389,7 @@ def parse_timer(string: str) -> str:
 SortType = Literal['min', 'max', 'mean', 'stddev', 'name', 'fullname']
 
 
-def parse_sort(string: str) -> SortType:
+def parse_sort(string: str) -> SortType | str:
     string = string.lower().strip()
     if string not in ('min', 'max', 'mean', 'stddev', 'name', 'fullname'):
         raise argparse.ArgumentTypeError(
@@ -533,14 +532,14 @@ def format_time(value: int | float) -> str:
     return f'{value * adjustment:.2f}{unit:s}'
 
 
-class cached_property:
-    def __init__(self, func: Callable[..., Any]) -> None:
+class cached_property(Generic[_T]):
+    def __init__(self, func: Callable[..., _T]) -> None:
         self.__doc__ = func.__doc__
         self.func = func
 
-    def __get__(self, obj: object, cls: type):
+    def __get__(self, obj: object, cls: type) -> _T:
         if obj is None:
-            return self
+            return self  # type: ignore
         value = obj.__dict__[self.func.__name__] = self.func(obj)
         return value
 
@@ -614,11 +613,11 @@ def slugify(name: str) -> str:
     return name
 
 
-def get_cprofile_functions(stats: pstats.Stats) -> list[_pstats_result]:
+def get_cprofile_functions(stats: pstats.Stats) -> list[PstatsResult]:
     """
     Convert pstats structure to list of sorted dicts about each function.
     """
-    result: list[_pstats_result] = []
+    result: list[PstatsResult] = []
     # this assumes that you run py.test from project root dir
     project_dir_parent = str(Path.cwd().parent)
 

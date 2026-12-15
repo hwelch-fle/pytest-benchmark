@@ -102,7 +102,7 @@ def make_plot(benchmarks, title, adjustment):
     return plot
 
 
-def make_histogram(output_prefix: str, name: str, benchmarks: Iterable[ComputedBench], unit: str, adjustment: float) -> Path:
+def make_histogram(output_prefix: str, name: str | None, benchmarks: Iterable[ComputedBench], unit: str, adjustment: float) -> Path:
     if name:
         path = f'{output_prefix}-{slugify(name)}.svg'
         title = f'Speed in {TIME_UNITS[unit]} of {name}'

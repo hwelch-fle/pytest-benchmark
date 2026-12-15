@@ -9,6 +9,7 @@ import platform
 import sys
 import traceback
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import datetime
 from datetime import timezone
 
@@ -462,15 +463,17 @@ def pytest_benchmark_generate_json(config, benchmarks, include_data, machine_inf
 
 
 @pytest.fixture
-def benchmark(request):
-    bs: BenchmarkSession = request.config._benchmarksession
+def benchmark(request: pytest.FixtureRequest) -> Iterable[BenchmarkFixture]:
+    bs: BenchmarkSession | None = getattr(request.config, '_benchmarksession', None)
+    if bs is None:
+        return
 
     if bs.skip:
         pytest.skip('Benchmarks are skipped (--benchmark-skip was used).')
     else:
         node = request.node
         marker = node.get_closest_marker('benchmark')
-        options: dict[str, object] = dict(marker.kwargs) if marker else {}
+        options = dict(marker.kwargs) if marker else {}
         if 'timer' in options:
             options['timer'] = NameWrapper(options['timer'])
         fixture = BenchmarkFixture(

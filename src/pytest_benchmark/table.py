@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import logging
 import operator
 from collections.abc import Callable
 from collections.abc import Iterable
@@ -31,7 +30,7 @@ if TYPE_CHECKING:
         stddev: float
         ops: float
 
-    class ComputedBench(_BenchTemplate, extra_items=Any):
+    class ComputedBench(_BenchTemplate):
         fullname: NotRequired[str]
         rounds: int
         iterations: int
@@ -63,9 +62,9 @@ DELTA = '\N{GREEK CAPITAL LETTER DELTA}'
 
 def compute_best_worst(
     benchmarks: Iterable[_BenchTemplate], progress_reporter: Callable[..., Any], tr: TerminalReporter, line: str
-) -> tuple[ComputedBench, ComputedBench]:
-    worst: ComputedBench | dict[str, Any] = {}
-    best: ComputedBench | dict[str, Any] = {}
+) -> tuple[ComputedBench | dict[str, Any], ComputedBench | dict[str, Any]]:
+    worst: dict[str, Any] = {}
+    best: dict[str, Any] = {}
     for line1, prop in progress_reporter(STAT_PROPS, tr, '{line}: {value}', line=line):
         # For 'ops', higher is better; for time-based metrics, lower is better
         best_fn, worst_fn = (max, min) if prop == 'ops' else (min, max)
@@ -83,7 +82,7 @@ class TableResults:
         sort: str,
         histogram: str | None,
         name_format: Callable[..., str],
-        logger: logging.Logger,
+        logger: Logger,
         scale_unit: Callable[..., tuple[str, float]],
     ) -> None:
         self.columns = columns
@@ -94,8 +93,11 @@ class TableResults:
         self.scale_unit = scale_unit
 
     def compute_scale(
-        self, benchmarks: Iterable[_BenchTemplate], best: _BenchTemplate, worst: _BenchTemplate
-    ) -> tuple[str, float, float, _Labels]:
+        self,
+        benchmarks: Iterable[_BenchTemplate | dict[str, Any]],
+        best: _BenchTemplate | dict[str, Any],
+        worst: _BenchTemplate | dict[str, Any],
+    ) -> tuple[str, float, float, _Labels | dict[str, Any]]:
         unit, adjustment = self.scale_unit(unit='seconds', benchmarks=benchmarks, best=best, worst=worst, sort=self.sort)
         ops_unit, ops_adjustment = self.scale_unit(unit='operations', benchmarks=benchmarks, best=best, worst=worst, sort=self.sort)
         labels: _Labels = {
@@ -142,7 +144,7 @@ class TableResults:
 
             rpadding = 0 if solo else 10
             labels_line = labels['name'].ljust(widths['name']) + ''.join(
-                labels[prop].rjust(widths[prop]) + (' ' * rpadding if prop not in ['outliers', 'rounds', 'iterations'] else '')
+                labels.get(prop, '????').rjust(widths[prop]) + (' ' * rpadding if prop not in ['outliers', 'rounds', 'iterations'] else '')
                 for prop in self.columns
             )
             report_online_progress(progress_reporter, tr, '')
@@ -217,10 +219,10 @@ class CompareBetweenResults(TableResults):
         self, line: str, group: object, benchmarks: Iterable[ComputedBench], *, tr: TerminalReporter, progress_reporter: Callable[..., Any]
     ):
         # Collect sources in order of first appearance and build fullname -> {source: bench} mapping
-        sources = list(dict.fromkeys(bench.get('source', '') for bench in benchmarks))
+        sources: list[str] = list(dict.fromkeys(bench.get('source', '') for bench in benchmarks))
         bench_map: dict[str, Any] = {}
         for bench in benchmarks:
-            bench_map.setdefault(bench['fullname'], {})[bench.get('source', '')] = bench
+            bench_map.setdefault(bench.get('fullname', '????'), {})[bench.get('source', '????')] = bench
 
         if len(sources) < 2:
             tr.write_line(f'ERROR: --between requires at least 2 source files, got {len(sources)}.', red=True)

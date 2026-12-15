@@ -6,9 +6,10 @@
 from __future__ import annotations
 
 import csv
-import logging
 import operator
 from pathlib import Path
+
+from .logger import Logger
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -18,7 +19,7 @@ else:
 
 
 class CSVResults:
-    def __init__(self, columns: list[str], sort: str, logger: logging.Logger):
+    def __init__(self, columns: list[str], sort: str, logger: Logger):
         self.columns = columns
         self.sort = sort
         self.logger = logger
@@ -31,7 +32,7 @@ class CSVResults:
             output_file = output_file.with_suffix('.csv')
         with output_file.open('w') as stream:
             writer = csv.writer(stream)
-            params: list[str] = sorted(
+            params = sorted(
                 {param for _group, benchmarks in groups for benchmark in benchmarks for param in benchmark.get('params', {}) or ()}
             )
             writer.writerow(['name', *(f'param:{p}' for p in params), *self.columns])

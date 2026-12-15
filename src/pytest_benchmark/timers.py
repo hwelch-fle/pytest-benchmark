@@ -23,7 +23,7 @@ except ImportError:
     default_timer = default_timer
 
 
-def compute_timer_precision(timer: Callable[[], float]):
+def compute_timer_precision(timer: Callable[[], float]) -> float:
     precision = None
     points = 0
     timeout = timeout_timer() + 1.0
@@ -50,4 +50,5 @@ def compute_timer_precision(timer: Callable[[], float]):
             precision = dt
         points += 1
         previous = timer()
+    assert precision is not None
     return precision

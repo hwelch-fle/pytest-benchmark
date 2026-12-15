@@ -3,15 +3,27 @@
   PYTEST_DONT_REWRITE
 """
 
+from __future__ import annotations
+
 import operator
 import pstats
 import statistics
 from bisect import bisect_left
 from bisect import bisect_right
+from typing import Any
 
 from .utils import cached_property
 from .utils import funcname
 from .utils import get_cprofile_functions
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from pytest_benchmark.fixture import BenchmarkFixture
+
+    from .utils import PstatsResult
+else:
+    BenchmarkFixture = object
+    PstatsResult = dict
 
 
 class Stats:
@@ -35,7 +47,7 @@ class Stats:
     )
 
     def __init__(self):
-        self.data = []
+        self.data: list[float] = []
 
     def __bool__(self):
         return bool(self.data)
@@ -46,7 +58,7 @@ class Stats:
     def as_dict(self):
         return {field: getattr(self, field) for field in self.fields}
 
-    def update(self, duration):
+    def update(self, duration: float):
         self.data.append(duration)
 
     @cached_property
@@ -184,16 +196,16 @@ class Stats:
 
 
 class Metadata:
-    cprofile_stats: pstats.Stats
+    cprofile_stats: pstats.Stats | None
 
-    def __init__(self, fixture, iterations, options):
+    def __init__(self, fixture: BenchmarkFixture, iterations: int, options: dict[str, Any]):
         self.name = fixture.name
         self.fullname = fixture.fullname
         self.group = fixture.group
         self.param = fixture.param
         self.params = fixture.params
         self.extra_info = fixture.extra_info
-        self.cprofile_stats = fixture.cprofile_stats
+        self.cprofile_stats: pstats.Stats | None = fixture.cprofile_stats
 
         self.iterations = iterations
         self.stats = Stats()
@@ -206,13 +218,13 @@ class Metadata:
     def __nonzero__(self):
         return bool(self.stats)
 
-    def get(self, key, default=None):
+    def get(self, key: str, default: Any | None = None):
         try:
             return getattr(self.stats, key)
         except AttributeError:
             return getattr(self, key, default)
 
-    def __getitem__(self, key):
+    def __getitem__(self, key: str):
         try:
             return getattr(self.stats, key)
         except AttributeError:
@@ -222,8 +234,8 @@ class Metadata:
     def has_error(self):
         return self.fixture.has_error
 
-    def as_dict(self, include_data=True, flat=False, stats=True, cprofile=None):
-        result = {
+    def as_dict(self, include_data: bool = True, flat: bool = False, stats: bool = True, cprofile: tuple[str, int] | None = None):
+        result: dict[str, Any] = {
             'group': self.group,
             'name': self.name,
             'fullname': self.fullname,
@@ -233,7 +245,7 @@ class Metadata:
             'options': {k: funcname(v) if callable(v) else v for k, v in self.options.items()},
         }
         if self.cprofile_stats:
-            cprofile_list = result['cprofile'] = []
+            cprofile_list = result['cprofile'] = list[PstatsResult]()
             cprofile_functions = get_cprofile_functions(self.cprofile_stats)
             stats_columns = ['cumtime', 'tottime', 'ncalls', 'ncalls_recursion', 'tottime_per', 'cumtime_per', 'function_name']
             cprofile_sort_by, cprofile_top = (None, 25) if cprofile is None else cprofile
@@ -250,21 +262,21 @@ class Metadata:
                 if cprofile_sort_by is None or len(cprofile_functions) == len(cprofile_list):
                     break
         if stats:
-            stats = self.stats.as_dict()
+            stat_dict = self.stats.as_dict()
             if include_data:
-                stats['data'] = self.stats.data
-            stats['iterations'] = self.iterations
+                stat_dict['data'] = self.stats.data
+            stat_dict['iterations'] = self.iterations
             if flat:
-                result.update(stats)
+                result.update(stat_dict)
             else:
                 result['stats'] = stats
         return result
 
-    def update(self, duration):
+    def update(self, duration: float):
         self.stats.update(duration / self.iterations)
 
 
-def normalize_stats(stats):
+def normalize_stats(stats: dict[str, Any]):
     if 'ops' not in stats:
         # fill field added in 3.1.0
         stats['ops'] = 1 / stats['mean']

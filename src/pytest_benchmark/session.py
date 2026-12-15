@@ -4,13 +4,17 @@
 """
 
 import os
+from collections.abc import Iterator
 from functools import partial
+from typing import Any
 
 import pytest
 
+from .fixture import BenchmarkFixture
 from .fixture import statistics
 from .fixture import statistics_error
 from .logger import Logger
+from .table import ComputedBench
 from .table import TableResults
 from .utils import DEFAULT_COLUMNS
 from .utils import NAME_FORMATTERS
@@ -30,10 +34,10 @@ class PerformanceRegression(Exception):
 
 
 class BenchmarkSession:
-    compared_mapping = None
+    compared_mapping: ComputedBench | dict[str, Any] | None = None
     groups = None
 
-    def __init__(self, config):
+    def __init__(self, config: pytest.Config):
         self.verbose = config.getoption('benchmark_verbose')
         self.quiet = False if self.verbose else config.getoption('benchmark_quiet')
         level = Logger.QUIET if self.quiet else Logger.NORMAL
@@ -42,10 +46,10 @@ class BenchmarkSession:
         self.logger = Logger(level, config=config)
         self.config = config
         self.performance_regressions = []
-        self.benchmarks = []
+        self.benchmarks: list[BenchmarkFixture] = []
         self.machine_id = get_machine_id()
         self.storage = load_storage(
-            config.getoption('benchmark_storage'),
+            str(config.getoption('benchmark_storage')),
             logger=self.logger,
             default_machine_id=self.machine_id,
             netrc=config.getoption('benchmark_netrc'),
@@ -53,12 +57,12 @@ class BenchmarkSession:
         self.cprofile_sort_by = config.getoption('benchmark_cprofile')
         self.cprofile_loops = config.getoption('benchmark_cprofile_loops')
         self.cprofile_top = config.getoption('benchmark_cprofile_top')
-        self.cprofile_dump = first_or_value(config.getoption('benchmark_cprofile_dump'), False)
-        self.options = {
-            'min_time': SecondsDecimal(config.getoption('benchmark_min_time')),
+        self.cprofile_dump = first_or_value(config.getoption('benchmark_cprofile_dump') or (), False)
+        self.options: dict[str, Any] = {
+            'min_time': SecondsDecimal(str(config.getoption('benchmark_min_time'))),
             'min_rounds': config.getoption('benchmark_min_rounds'),
-            'max_time': SecondsDecimal(config.getoption('benchmark_max_time')),
-            'timer': load_timer(config.getoption('benchmark_timer')),
+            'max_time': SecondsDecimal(str(config.getoption('benchmark_max_time'))),
+            'timer': load_timer(str(config.getoption('benchmark_timer'))),
             'calibration_precision': config.getoption('benchmark_calibration_precision'),
             'disable_gc': config.getoption('benchmark_disable_gc'),
             'warmup': config.getoption('benchmark_warmup'),
@@ -105,19 +109,19 @@ class BenchmarkSession:
         self.json = config.getoption('benchmark_json')
         self.compare = config.getoption('benchmark_compare')
         self.compare_fail = config.getoption('benchmark_compare_fail')
-        self.name_format = NAME_FORMATTERS[config.getoption('benchmark_name')]
-        self.histogram = first_or_value(config.getoption('benchmark_histogram'), False)
+        self.name_format = NAME_FORMATTERS[str(config.getoption('benchmark_name'))]
+        self.histogram = first_or_value(config.getoption('benchmark_histogram') or (), False)
 
     def get_machine_info(self):
         obj = self.config.hook.pytest_benchmark_generate_machine_info(config=self.config)
         self.config.hook.pytest_benchmark_update_machine_info(config=self.config, machine_info=obj)
         return obj
 
-    def prepare_benchmarks(self):
+    def prepare_benchmarks(self) -> Iterator[ComputedBench]:
         for bench in self.benchmarks:
             if bench:
                 compared = False
-                for path, compared_mapping in self.compared_mapping.items():
+                for path, compared_mapping in (self.compared_mapping or {}).items():
                     if bench.fullname in compared_mapping:
                         compared = compared_mapping[bench.fullname]
                         source = short_filename(path, self.machine_id)
